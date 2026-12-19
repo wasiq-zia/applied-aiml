@@ -15,7 +15,7 @@ if str(LAB_ROOT) not in sys.path:
     sys.path.insert(0, str(LAB_ROOT))
 
 from lab.analysis import build_analysis, build_data_reading
-from lab.catalog import MODEL_BY_ID, MODEL_GROUPS, default_params, models_in_group
+from lab.catalog import MODEL_GROUPS, default_params, models_in_group
 from lab.explain import explanation_for
 from lab.data import (
     BUILTIN_TABLES,
@@ -52,14 +52,16 @@ st.set_page_config(
     page_title="Experiment Model Lab",
     page_icon="📈",
     layout="wide",
-    initial_sidebar_state="collapsed",
+    initial_sidebar_state="expanded",
 )
 
 APP_CSS = """
 <style>
     .stApp { background: #eef1f4; }
-    .block-container { padding-top: 1.4rem; padding-bottom: 2.2rem; max-width: 1180px; }
+    .block-container { padding-top: 1.4rem; padding-bottom: 2.2rem; max-width: 1400px; }
     h1 { letter-spacing: -0.02em; color: #12161c !important; }
+    [data-testid="stSidebar"] { background: #f7f8fa; border-right: 1px solid #c5ccd6; }
+    [data-testid="stSidebar"] h2 { color: #8f5a28 !important; font-size: 1.05rem !important; }
     .app-subtitle { color: #4a5563; font-size: 1.02rem; margin-top: -0.35rem; }
     .section-label { color: #8f5a28; font-weight: 650; font-size: 0.82rem; letter-spacing: 0.04em; text-transform: uppercase; margin: 0.4rem 0 0.35rem 0; }
     .help-card { background: #f7f8fa; border: 1px solid #c5ccd6; border-radius: 2px; padding: 0.9rem 1rem; }
@@ -92,35 +94,29 @@ def matrix_frame(data) -> pd.DataFrame:
     return pd.DataFrame(data)
 
 
-def render_matrix_workbench() -> None:
-    st.markdown('<div class="section-label">Matrix workbench</div>', unsafe_allow_html=True)
-    st.write(
-        "Enter matrices with one row per line. Use spaces or commas between numbers. "
-        "This page covers arithmetic, transpose, trace, determinant, inverse, REF, and RREF."
-    )
-    operation = st.selectbox(
-        "Operation",
-        [
-            "Add",
-            "Subtract",
-            "Multiply",
-            "Scalar multiply",
-            "Element multiply",
-            "Transpose",
-            "Trace",
-            "Determinant",
-            "Inverse",
-            "REF / RREF of Ax = b",
-        ],
-    )
-    left, right = st.columns(2)
-    with left:
+def collect_matrix_controls() -> dict:
+    with st.sidebar:
+        st.header("Matrix setup")
+        operation = st.selectbox(
+            "Operation",
+            [
+                "Add",
+                "Subtract",
+                "Multiply",
+                "Scalar multiply",
+                "Element multiply",
+                "Transpose",
+                "Trace",
+                "Determinant",
+                "Inverse",
+                "REF / RREF of Ax = b",
+            ],
+        )
         text_a = st.text_area("Matrix A", value="1 2\n3 4", height=140)
-    needs_b = operation in {"Add", "Subtract", "Multiply", "Element multiply"}
-    text_b = ""
-    scalar = 2.0
-    vector_b = "5\n11"
-    with right:
+        needs_b = operation in {"Add", "Subtract", "Multiply", "Element multiply"}
+        text_b = ""
+        scalar = 2.0
+        vector_b = "5\n11"
         if needs_b:
             text_b = st.text_area("Matrix B", value="5 6\n7 8", height=140)
         elif operation == "Scalar multiply":
@@ -129,65 +125,94 @@ def render_matrix_workbench() -> None:
             vector_b = st.text_area("Vector b (one value per line)", value="5\n11", height=140)
         else:
             st.caption("This operation uses matrix A only.")
+        compute = st.button("Compute", type="primary")
+        st.markdown("---")
+        st.caption("Enter one matrix row per line. Use spaces or commas between numbers.")
+        with st.expander("How to use"):
+            st.markdown(
+                "1. Choose an operation.\n"
+                "2. Enter Matrix A, and Matrix B or b when the operation needs it.\n"
+                "3. Click Compute to see the result on the right."
+            )
+    return {
+        "operation": operation,
+        "text_a": text_a,
+        "text_b": text_b,
+        "scalar": scalar,
+        "vector_b": vector_b,
+        "compute": compute,
+    }
 
-    if st.button("Compute", type="primary"):
-        try:
-            a_rows = parse_matrix_text(text_a)
-            matrix_a = Matrix(a_rows)
-            if operation == "Add":
-                result = matrix_a.add(Matrix(parse_matrix_text(text_b)))
-                st.dataframe(matrix_frame(result.as_lists()), width="stretch")
-                st.caption("Each result cell is the sum of the matching cells in A and B.")
-            elif operation == "Subtract":
-                result = matrix_a.subtract(Matrix(parse_matrix_text(text_b)))
-                st.dataframe(matrix_frame(result.as_lists()), width="stretch")
-                st.caption("Each result cell is A minus B.")
-            elif operation == "Multiply":
-                result = matrix_a.multiply(Matrix(parse_matrix_text(text_b)))
-                st.dataframe(matrix_frame(result.as_lists()), width="stretch")
-                st.caption("This is the ordinary matrix product, not cell-by-cell multiplication.")
-            elif operation == "Scalar multiply":
-                result = matrix_a.scalar_multiply(float(scalar))
-                st.dataframe(matrix_frame(result.as_lists()), width="stretch")
-                st.caption("Every cell of A is multiplied by the scalar.")
-            elif operation == "Element multiply":
-                result = matrix_a.element_multiply(Matrix(parse_matrix_text(text_b)))
-                st.dataframe(matrix_frame(result.as_lists()), width="stretch")
-                st.caption("Each result cell is the product of the matching cells.")
-            elif operation == "Transpose":
-                result = matrix_a.transpose()
-                st.dataframe(matrix_frame(result.as_lists()), width="stretch")
-                st.caption("Rows become columns.")
-            elif operation == "Trace":
-                st.metric("Trace", f"{matrix_a.trace():.6g}")
-                st.caption("The trace is the sum of the diagonal cells of a square matrix.")
-            elif operation == "Determinant":
-                st.metric("Determinant", f"{matrix_a.determinant():.6g}")
-                st.caption("A zero determinant means the square matrix cannot be inverted.")
-            elif operation == "Inverse":
-                result = matrix_a.inverse()
-                st.dataframe(matrix_frame(result.as_lists()), width="stretch")
-                st.caption("Multiplying A by this inverse returns the identity matrix.")
+
+def render_matrix_workbench() -> None:
+    controls = collect_matrix_controls()
+    st.markdown('<div class="section-label">Matrix workbench</div>', unsafe_allow_html=True)
+    st.write(
+        "Enter matrices with one row per line. Use spaces or commas between numbers. "
+        "This page covers arithmetic, transpose, trace, determinant, inverse, REF, and RREF."
+    )
+    if not controls["compute"]:
+        st.info("Set the operation and matrices in the left pane, then click Compute.")
+        return
+
+    try:
+        a_rows = parse_matrix_text(controls["text_a"])
+        matrix_a = Matrix(a_rows)
+        operation = controls["operation"]
+        if operation == "Add":
+            result = matrix_a.add(Matrix(parse_matrix_text(controls["text_b"])))
+            st.dataframe(matrix_frame(result.as_lists()), width="stretch")
+            st.caption("Each result cell is the sum of the matching cells in A and B.")
+        elif operation == "Subtract":
+            result = matrix_a.subtract(Matrix(parse_matrix_text(controls["text_b"])))
+            st.dataframe(matrix_frame(result.as_lists()), width="stretch")
+            st.caption("Each result cell is A minus B.")
+        elif operation == "Multiply":
+            result = matrix_a.multiply(Matrix(parse_matrix_text(controls["text_b"])))
+            st.dataframe(matrix_frame(result.as_lists()), width="stretch")
+            st.caption("This is the ordinary matrix product, not cell-by-cell multiplication.")
+        elif operation == "Scalar multiply":
+            result = matrix_a.scalar_multiply(float(controls["scalar"]))
+            st.dataframe(matrix_frame(result.as_lists()), width="stretch")
+            st.caption("Every cell of A is multiplied by the scalar.")
+        elif operation == "Element multiply":
+            result = matrix_a.element_multiply(Matrix(parse_matrix_text(controls["text_b"])))
+            st.dataframe(matrix_frame(result.as_lists()), width="stretch")
+            st.caption("Each result cell is the product of the matching cells.")
+        elif operation == "Transpose":
+            result = matrix_a.transpose()
+            st.dataframe(matrix_frame(result.as_lists()), width="stretch")
+            st.caption("Rows become columns.")
+        elif operation == "Trace":
+            st.metric("Trace", f"{matrix_a.trace():.6g}")
+            st.caption("The trace is the sum of the diagonal cells of a square matrix.")
+        elif operation == "Determinant":
+            st.metric("Determinant", f"{matrix_a.determinant():.6g}")
+            st.caption("A zero determinant means the square matrix cannot be inverted.")
+        elif operation == "Inverse":
+            result = matrix_a.inverse()
+            st.dataframe(matrix_frame(result.as_lists()), width="stretch")
+            st.caption("Multiplying A by this inverse returns the identity matrix.")
+        else:
+            b_vals = [float(v) for v in controls["vector_b"].replace(",", " ").split()]
+            ref = make_ref(a_rows, b_vals)
+            rref = make_rref(a_rows, b_vals)
+            solution = find_particular_solution(rref)
+            c1, c2 = st.columns(2)
+            with c1:
+                st.markdown("**REF of [A | b]**")
+                st.dataframe(matrix_frame(ref), width="stretch")
+            with c2:
+                st.markdown("**RREF of [A | b]**")
+                st.dataframe(matrix_frame(rref), width="stretch")
+            if solution is None:
+                st.warning("The system is inconsistent, so there is no solution.")
             else:
-                b_vals = [float(v) for v in vector_b.replace(",", " ").split()]
-                ref = make_ref(a_rows, b_vals)
-                rref = make_rref(a_rows, b_vals)
-                solution = find_particular_solution(rref)
-                c1, c2 = st.columns(2)
-                with c1:
-                    st.markdown("**REF of [A | b]**")
-                    st.dataframe(matrix_frame(ref), width="stretch")
-                with c2:
-                    st.markdown("**RREF of [A | b]**")
-                    st.dataframe(matrix_frame(rref), width="stretch")
-                if solution is None:
-                    st.warning("The system is inconsistent, so there is no solution.")
-                else:
-                    st.markdown("**One solution with free variables set to 0**")
-                    st.dataframe(pd.DataFrame({"x": solution}), width="stretch")
-                    st.caption("REF makes a staircase of pivots. RREF finishes the job so each pivot column is a clean 1.")
-        except Exception as exc:  # noqa: BLE001
-            st.error(str(exc))
+                st.markdown("**One solution with free variables set to 0**")
+                st.dataframe(pd.DataFrame({"x": solution}), width="stretch")
+                st.caption("REF makes a staircase of pivots. RREF finishes the job so each pivot column is a clean 1.")
+    except Exception as exc:  # noqa: BLE001
+        st.error(str(exc))
 
 
 def render_param_widgets(spec: dict, use_regularization: bool) -> dict:
@@ -233,10 +258,8 @@ def render_param_widgets(spec: dict, use_regularization: bool) -> dict:
             )
         return st.text_input(param["label"], value=str(param["default"]), help=param["help"], key=key)
 
-    cols = st.columns(2)
-    for idx, param in enumerate(basic):
-        with cols[idx % 2]:
-            values[param["key"]] = _draw(param)
+    for param in basic:
+        values[param["key"]] = _draw(param)
     if advanced:
         with st.expander("Advanced parameters"):
             for param in advanced:
@@ -430,7 +453,6 @@ def load_tabular_source(task_hint: str):
     source = st.radio(
         "Data source",
         ["Sample file", "Built-in public dataset", "Upload CSV"],
-        horizontal=True,
     )
     frame = None
     default_target = None
@@ -462,7 +484,7 @@ def load_tabular_source(task_hint: str):
 
 
 def load_sequence_source():
-    source = st.radio("Data source", ["Sample windows", "Upload windows"], horizontal=True)
+    source = st.radio("Data source", ["Sample windows", "Upload windows"])
     if source == "Sample windows":
         pack = load_sequence_sample()
         st.caption("Using the bundled labeled windows in samples/sequence_windows.npz.")
@@ -473,12 +495,186 @@ def load_sequence_source():
     return load_sequence_upload(uploaded)
 
 
-def render_experiments() -> None:
-    group = st.selectbox("Model family", MODEL_GROUPS)
-    names = models_in_group(group)
-    selected_name = st.selectbox("Model", [item["name"] for item in names])
-    spec = next(item for item in names if item["name"] == selected_name)
+def render_tabular_preview(frame: pd.DataFrame) -> None:
+    st.markdown('<div class="section-label">Loaded data</div>', unsafe_allow_html=True)
+    st.dataframe(frame.head(12), width="stretch", hide_index=True)
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Rows", f"{len(frame):,}")
+    m2.metric("Columns", str(frame.shape[1]))
+    m3.metric("Missing cells", str(int(frame.isna().sum().sum())))
 
+
+def render_sequence_preview(pack: dict) -> None:
+    st.markdown('<div class="section-label">Loaded windows</div>', unsafe_allow_html=True)
+    x = pack["X"]
+    st.write(f"Windows: {x.shape[0]} · length: {x.shape[1]} · channels: {x.shape[2]}")
+    if pack.get("y") is not None:
+        counts = pd.Series(pack["y"]).value_counts().sort_index()
+        st.bar_chart(counts)
+    fig, ax = plt.subplots(figsize=(7.2, 3.4))
+    for idx, name in enumerate(pack.get("channel_names") or []):
+        ax.plot(x[0, :, idx], label=str(name))
+    ax.set_title("First window")
+    ax.legend(fontsize=8)
+    show_pyplot(fig)
+
+
+def collect_experiment_controls() -> dict:
+    state = {
+        "spec": None,
+        "tabular_frame": None,
+        "sequence_pack": None,
+        "target_col": None,
+        "feature_cols": None,
+        "source_label": "",
+        "prepare": True,
+        "use_regularization": False,
+        "params": {},
+        "run_clicked": False,
+        "load_error": None,
+    }
+    with st.sidebar:
+        st.header("Experiment setup")
+        group = st.selectbox("Model family", MODEL_GROUPS)
+        names = models_in_group(group)
+        selected_name = st.selectbox("Model", [item["name"] for item in names])
+        spec = next(item for item in names if item["name"] == selected_name)
+        state["spec"] = spec
+
+        st.markdown('<div class="section-label">Load inputs</div>', unsafe_allow_html=True)
+        try:
+            if spec["input_kind"] == "tabular":
+                tabular_frame, default_target, source_label = load_tabular_source(spec["task"])
+                state["tabular_frame"] = tabular_frame
+                state["source_label"] = source_label
+                if tabular_frame is not None:
+                    cols = list(tabular_frame.columns)
+                    target_choice = st.selectbox(
+                        "Target column",
+                        ["(no target — predict only)"] + cols,
+                        index=(cols.index(default_target) + 1) if default_target in cols else len(cols),
+                    )
+                    target_col = None if target_choice.startswith("(no target") else target_choice
+                    default_features = [c for c in cols if c != target_col]
+                    state["target_col"] = target_col
+                    state["feature_cols"] = st.multiselect("Input columns", cols, default=default_features)
+            else:
+                state["sequence_pack"] = load_sequence_source()
+        except Exception as exc:  # noqa: BLE001
+            state["load_error"] = str(exc)
+
+        st.markdown('<div class="section-label">Data handling</div>', unsafe_allow_html=True)
+        state["prepare"] = st.radio(
+            "Preparation",
+            ["Use data as loaded", "Prepare the data"],
+            index=1,
+            help="Preparation fills missing values, encodes categories, and scales numeric inputs. Sequence preparation standardizes each channel.",
+        ) == "Prepare the data"
+        if spec["supports_regularization"]:
+            state["use_regularization"] = st.radio(
+                "Regularization",
+                ["Off", "On"],
+                index=1,
+                help="Regularization discourages overly complex fits.",
+            ) == "On"
+        else:
+            st.caption("This model does not use a regularization setting.")
+
+        st.markdown('<div class="section-label">Parameters</div>', unsafe_allow_html=True)
+        state["params"] = render_param_widgets(spec, state["use_regularization"])
+        if spec["input_kind"] == "sequence":
+            st.caption("Sequence training is capped at 12 epochs so a run stays interactive.")
+
+        ready = state["tabular_frame"] is not None or state["sequence_pack"] is not None
+        state["run_clicked"] = st.button("Run model", type="primary", disabled=not ready)
+        st.markdown("---")
+        ready_text = "Ready to run" if ready else "Load data to enable Run model"
+        st.caption(f"**{spec['name']}**  \n{ready_text}")
+        with st.expander("How to use"):
+            st.markdown(
+                "1. Choose a model family and model.\n"
+                "2. Load a sample, a built-in dataset, or your own file.\n"
+                "3. Set preparation, regularization, and parameters.\n"
+                "4. Click Run model to see scores and charts on the right."
+            )
+    return state
+
+
+def run_selected_model(state: dict) -> None:
+    spec = state["spec"]
+    try:
+        if spec["input_kind"] == "tabular":
+            features, target = split_features_target(
+                state["tabular_frame"], state["feature_cols"], state["target_col"]
+            )
+            if target is None:
+                fitted = st.session_state.get("fitted")
+                if not fitted or fitted.get("kind") != "tabular" or fitted.get("model_id") != spec["id"]:
+                    raise ValueError(
+                        "Predict-only needs a labeled run of this same model first. "
+                        "Choose a target column, click Run model, then load a table without a target."
+                    )
+                if bool(fitted.get("prepare")) != bool(state["prepare"]):
+                    raise ValueError("Use the same preparation setting that was used to fit the model.")
+                result = predict_tabular(features, fitted)
+                result["input_names"] = list(features.columns)
+                result["target_name"] = None
+            else:
+                with st.spinner("Fitting the model…"):
+                    result = run_tabular_experiment(
+                        features,
+                        target,
+                        spec["id"],
+                        state["params"],
+                        state["prepare"],
+                        state["use_regularization"],
+                    )
+                result["input_names"] = list(features.columns)
+                result["target_name"] = state["target_col"]
+                st.session_state["fitted"] = fitted_from_result(result)
+        else:
+            sequence_pack = state["sequence_pack"]
+            labeled = sequence_pack.get("y") is not None
+            pack = validate_sequence_pack(sequence_pack, require_labels=labeled)
+            if not labeled:
+                fitted = st.session_state.get("fitted")
+                if not fitted or fitted.get("kind") != "sequence" or fitted.get("model_id") != spec["id"]:
+                    raise ValueError(
+                        "Predict-only needs a labeled run of this same sequence model first. "
+                        "Load labeled windows, click Run model, then load unlabeled windows of the same shape."
+                    )
+                if bool(fitted.get("prepare")) != bool(state["prepare"]):
+                    raise ValueError("Use the same preparation setting that was used to fit the model.")
+                result = predict_sequence(pack, fitted)
+                result["input_names"] = pack.get("channel_names")
+                result["target_name"] = None
+            else:
+                bar = st.progress(0.0, text="Training sequence model…")
+
+                def _progress(frac, text):
+                    bar.progress(frac, text=text)
+
+                result = run_sequence_experiment(
+                    pack,
+                    spec["id"],
+                    state["params"],
+                    state["prepare"],
+                    state["use_regularization"],
+                    progress=_progress,
+                )
+                result["input_names"] = pack.get("channel_names")
+                result["target_name"] = "label"
+                bar.empty()
+                st.session_state["fitted"] = fitted_from_result(result)
+        st.session_state["last_result"] = result
+    except Exception as exc:  # noqa: BLE001
+        st.session_state["last_result"] = None
+        st.error(str(exc))
+
+
+def render_experiments() -> None:
+    state = collect_experiment_controls()
+    spec = state["spec"]
     explanation = explanation_for(spec["id"])
     st.markdown('<div class="section-label">How this model thinks</div>', unsafe_allow_html=True)
     left, right = st.columns([1.15, 1])
@@ -492,142 +688,32 @@ def render_experiments() -> None:
     with right:
         show_pyplot(teaching_figure(spec["id"]))
 
-    st.markdown('<div class="section-label">Load inputs</div>', unsafe_allow_html=True)
-    tabular_frame = None
-    sequence_pack = None
-    target_col = None
-    feature_cols = None
-    source_label = ""
-
-    try:
-        if spec["input_kind"] == "tabular":
-            tabular_frame, default_target, source_label = load_tabular_source(spec["task"])
-            if tabular_frame is not None:
-                cols = list(tabular_frame.columns)
-                target_choice = st.selectbox(
-                    "Target column",
-                    ["(no target — predict only)"] + cols,
-                    index=(cols.index(default_target) + 1) if default_target in cols else len(cols),
-                )
-                target_col = None if target_choice.startswith("(no target") else target_choice
-                default_features = [c for c in cols if c != target_col]
-                feature_cols = st.multiselect("Input columns", cols, default=default_features)
-                st.dataframe(tabular_frame.head(12), width="stretch", hide_index=True)
-                m1, m2, m3 = st.columns(3)
-                m1.metric("Rows", f"{len(tabular_frame):,}")
-                m2.metric("Columns", str(tabular_frame.shape[1]))
-                m3.metric("Missing cells", str(int(tabular_frame.isna().sum().sum())))
-        else:
-            sequence_pack = load_sequence_source()
-            if sequence_pack is not None:
-                x = sequence_pack["X"]
-                st.write(
-                    f"Windows: {x.shape[0]} · length: {x.shape[1]} · channels: {x.shape[2]}"
-                )
-                if sequence_pack.get("y") is not None:
-                    counts = pd.Series(sequence_pack["y"]).value_counts().sort_index()
-                    st.bar_chart(counts)
-                fig, ax = plt.subplots(figsize=(7.2, 3.4))
-                for idx, name in enumerate(sequence_pack.get("channel_names") or []):
-                    ax.plot(x[0, :, idx], label=str(name))
-                ax.set_title("First window")
-                ax.legend(fontsize=8)
-                show_pyplot(fig)
-    except Exception as exc:  # noqa: BLE001
-        st.error(str(exc))
+    if state["load_error"]:
+        st.error(state["load_error"])
         return
 
-    st.markdown('<div class="section-label">Data handling</div>', unsafe_allow_html=True)
-    prepare = st.radio(
-        "Preparation",
-        ["Use data as loaded", "Prepare the data"],
-        index=1,
-        horizontal=True,
-        help="Preparation fills missing values, encodes categories, and scales numeric inputs. Sequence preparation standardizes each channel.",
-    ) == "Prepare the data"
-    use_regularization = False
-    if spec["supports_regularization"]:
-        use_regularization = st.radio(
-            "Regularization",
-            ["Off", "On"],
-            horizontal=True,
-            index=1,
-            help="Regularization discourages overly complex fits.",
-        ) == "On"
+    if spec["input_kind"] == "tabular" and state["tabular_frame"] is not None:
+        render_tabular_preview(state["tabular_frame"])
+    elif spec["input_kind"] == "sequence" and state["sequence_pack"] is not None:
+        render_sequence_preview(state["sequence_pack"])
     else:
-        st.caption("This model does not use a regularization setting.")
-
-    st.markdown('<div class="section-label">Parameters</div>', unsafe_allow_html=True)
-    params = render_param_widgets(spec, use_regularization)
-    if spec["input_kind"] == "sequence":
-        st.caption("Sequence training is capped at 12 epochs so a run stays interactive.")
+        st.info("Load a sample, a built-in dataset, or your own file from the left pane.")
 
     sequence_unlabeled = (
         spec["input_kind"] == "sequence"
-        and sequence_pack is not None
-        and sequence_pack.get("y") is None
+        and state["sequence_pack"] is not None
+        and state["sequence_pack"].get("y") is None
     )
-    tabular_unlabeled = spec["input_kind"] == "tabular" and tabular_frame is not None and target_col is None
+    tabular_unlabeled = (
+        spec["input_kind"] == "tabular"
+        and state["tabular_frame"] is not None
+        and state["target_col"] is None
+    )
     if tabular_unlabeled or sequence_unlabeled:
         st.info("No target or label was provided, so this run will predict only and skip scores.")
 
-    ready = tabular_frame is not None or sequence_pack is not None
-    if st.button("Run model", type="primary", disabled=not ready):
-        try:
-            if spec["input_kind"] == "tabular":
-                features, target = split_features_target(tabular_frame, feature_cols, target_col)
-                if target is None:
-                    fitted = st.session_state.get("fitted")
-                    if not fitted or fitted.get("kind") != "tabular" or fitted.get("model_id") != spec["id"]:
-                        raise ValueError(
-                            "Predict-only needs a labeled run of this same model first. "
-                            "Choose a target column, click Run model, then load a table without a target."
-                        )
-                    if bool(fitted.get("prepare")) != bool(prepare):
-                        raise ValueError("Use the same preparation setting that was used to fit the model.")
-                    result = predict_tabular(features, fitted)
-                    result["input_names"] = list(features.columns)
-                    result["target_name"] = None
-                else:
-                    with st.spinner("Fitting the model…"):
-                        result = run_tabular_experiment(
-                            features, target, spec["id"], params, prepare, use_regularization
-                        )
-                    result["input_names"] = list(features.columns)
-                    result["target_name"] = target_col
-                    st.session_state["fitted"] = fitted_from_result(result)
-            else:
-                labeled = sequence_pack.get("y") is not None
-                pack = validate_sequence_pack(sequence_pack, require_labels=labeled)
-                if not labeled:
-                    fitted = st.session_state.get("fitted")
-                    if not fitted or fitted.get("kind") != "sequence" or fitted.get("model_id") != spec["id"]:
-                        raise ValueError(
-                            "Predict-only needs a labeled run of this same sequence model first. "
-                            "Load labeled windows, click Run model, then load unlabeled windows of the same shape."
-                        )
-                    if bool(fitted.get("prepare")) != bool(prepare):
-                        raise ValueError("Use the same preparation setting that was used to fit the model.")
-                    result = predict_sequence(pack, fitted)
-                    result["input_names"] = pack.get("channel_names")
-                    result["target_name"] = None
-                else:
-                    bar = st.progress(0.0, text="Training sequence model…")
-
-                    def _progress(frac, text):
-                        bar.progress(frac, text=text)
-
-                    result = run_sequence_experiment(
-                        pack, spec["id"], params, prepare, use_regularization, progress=_progress
-                    )
-                    result["input_names"] = pack.get("channel_names")
-                    result["target_name"] = "label"
-                    bar.empty()
-                    st.session_state["fitted"] = fitted_from_result(result)
-            st.session_state["last_result"] = result
-        except Exception as exc:  # noqa: BLE001
-            st.session_state["last_result"] = None
-            st.error(str(exc))
+    if state["run_clicked"]:
+        run_selected_model(state)
 
     result = st.session_state.get("last_result")
     if result and result["setup"]["model_id"] == spec["id"]:
@@ -636,16 +722,17 @@ def render_experiments() -> None:
 
 def main() -> None:
     apply_theme()
+    with st.sidebar:
+        st.markdown('<div class="section-label">Workspace</div>', unsafe_allow_html=True)
+        workspace = st.radio(
+            "Workspace",
+            ["Model experiments", "Matrix workbench"],
+            label_visibility="collapsed",
+        )
     st.title("Experiment Model Lab")
     st.markdown(
         '<p class="app-subtitle">Load data, choose a model, and inspect scores, charts, and a short reading of the result.</p>',
         unsafe_allow_html=True,
-    )
-    workspace = st.radio(
-        "Workspace",
-        ["Model experiments", "Matrix workbench"],
-        horizontal=True,
-        label_visibility="collapsed",
     )
     st.markdown("---")
     if workspace == "Matrix workbench":

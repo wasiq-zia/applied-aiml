@@ -30,7 +30,7 @@ from lab.data import (
     validate_sequence_pack,
 )
 from lab.matrix.core import Matrix
-from lab.matrix.ref import find_particular_solution, make_ref, make_rref
+from lab.matrix.ref import analyze_matrix, inverse_by_rref, invertibility_report, solve_system
 from lab.metrics import confusion
 from lab.plots import (
     class_balance_figure,
@@ -94,26 +94,46 @@ def matrix_frame(data) -> pd.DataFrame:
     return pd.DataFrame(data)
 
 
+def parse_vector_text(text: str) -> list[float]:
+    values = [float(v) for v in text.replace(",", " ").split()]
+    if not values:
+        raise ValueError("Enter at least one value for vector b.")
+    return values
+
+
+MATRIX_OPERATIONS = [
+    "Add",
+    "Subtract",
+    "Multiply",
+    "Scalar multiply",
+    "Element multiply",
+    "Negate",
+    "Transpose",
+    "Shape and type",
+    "Symmetric check",
+    "Triangular check",
+    "Trace",
+    "Determinant",
+    "Determinant geometry",
+    "Inverse",
+    "Inverse by RREF",
+    "Invertibility report",
+    "REF / RREF of A",
+    "Rank, pivots, and nullity",
+    "Null space",
+    "Column independence",
+    "REF / RREF of Ax = b",
+    "Solve with inverse",
+]
+
+
 def collect_matrix_controls() -> dict:
     with st.sidebar:
         st.header("Matrix setup")
-        operation = st.selectbox(
-            "Operation",
-            [
-                "Add",
-                "Subtract",
-                "Multiply",
-                "Scalar multiply",
-                "Element multiply",
-                "Transpose",
-                "Trace",
-                "Determinant",
-                "Inverse",
-                "REF / RREF of Ax = b",
-            ],
-        )
+        operation = st.selectbox("Operation", MATRIX_OPERATIONS)
         text_a = st.text_area("Matrix A", value="1 2\n3 4", height=140)
         needs_b = operation in {"Add", "Subtract", "Multiply", "Element multiply"}
+        needs_vector = operation in {"REF / RREF of Ax = b", "Solve with inverse"}
         text_b = ""
         scalar = 2.0
         vector_b = "5\n11"
@@ -121,7 +141,7 @@ def collect_matrix_controls() -> dict:
             text_b = st.text_area("Matrix B", value="5 6\n7 8", height=140)
         elif operation == "Scalar multiply":
             scalar = st.number_input("Scalar", value=2.0)
-        elif operation == "REF / RREF of Ax = b":
+        elif needs_vector:
             vector_b = st.text_area("Vector b (one value per line)", value="5\n11", height=140)
         else:
             st.caption("This operation uses matrix A only.")
@@ -144,12 +164,42 @@ def collect_matrix_controls() -> dict:
     }
 
 
+def _column_labels(indices: list[int]) -> str:
+    if not indices:
+        return "none"
+    return ", ".join(f"x{idx + 1}" for idx in indices)
+
+
+def _show_null_basis(basis: list[list[float]]) -> None:
+    if not basis:
+        st.write("The null space contains only the zero vector.")
+        return
+    st.markdown("**Null-space basis**")
+    st.dataframe(matrix_frame(basis), width="stretch")
+    st.caption("Each row is one independent solution of Ax = 0. Any combination of these rows is also a solution.")
+
+
+def _show_general_solution(particular: list[float], basis: list[list[float]]) -> None:
+    st.markdown("**Particular solution, with free variables set to 0**")
+    st.dataframe(pd.DataFrame({"x": particular}), width="stretch")
+    if not basis:
+        st.caption("There are no free variables, so this is the unique solution.")
+        return
+    st.markdown("**Homogeneous solutions**")
+    _show_null_basis(basis)
+    terms = ["x_p"]
+    for idx in range(len(basis)):
+        terms.append(f"t{idx + 1} n{idx + 1}")
+    st.write("General solution: x = " + " + ".join(terms))
+    st.caption("Here x_p is the particular solution and each n is a null-space basis vector.")
+
+
 def render_matrix_workbench() -> None:
     controls = collect_matrix_controls()
     st.markdown('<div class="section-label">Matrix workbench</div>', unsafe_allow_html=True)
     st.write(
         "Enter matrices with one row per line. Use spaces or commas between numbers. "
-        "This page covers arithmetic, transpose, trace, determinant, inverse, REF, and RREF."
+        "This page covers arithmetic, type checks, rank, null space, inverse, REF, RREF, and Ax = b."
     )
     if not controls["compute"]:
         st.info("Set the operation and matrices in the left pane, then click Compute.")
@@ -179,38 +229,166 @@ def render_matrix_workbench() -> None:
             result = matrix_a.element_multiply(Matrix(parse_matrix_text(controls["text_b"])))
             st.dataframe(matrix_frame(result.as_lists()), width="stretch")
             st.caption("Each result cell is the product of the matching cells.")
+        elif operation == "Negate":
+            result = matrix_a.negate()
+            st.dataframe(matrix_frame(result.as_lists()), width="stretch")
+            st.caption("Each cell of -A is the opposite of the matching cell in A. A + (-A) is the zero matrix.")
         elif operation == "Transpose":
             result = matrix_a.transpose()
             st.dataframe(matrix_frame(result.as_lists()), width="stretch")
             st.caption("Rows become columns.")
+        elif operation == "Shape and type":
+            rows, cols = matrix_a.shape()
+            m1, m2 = st.columns(2)
+            m1.metric("Rows", str(rows))
+            m2.metric("Columns", str(cols))
+            st.write("Type: " + ", ".join(matrix_a.type_labels()))
+            if matrix_a.is_square():
+                st.dataframe(matrix_frame(Matrix.identity(rows).as_lists()), width="stretch")
+                st.caption("The identity of this size leaves A unchanged when multiplied on either side.")
+            else:
+                st.caption("Determinant and the ordinary inverse apply only when the matrix is square.")
+        elif operation == "Symmetric check":
+            transposed = matrix_a.transpose()
+            st.markdown("**A transpose**")
+            st.dataframe(matrix_frame(transposed.as_lists()), width="stretch")
+            if not matrix_a.is_square():
+                st.warning("A real symmetric matrix must be square.")
+            elif matrix_a.is_symmetric():
+                st.success("A equals its transpose, so A is symmetric.")
+            else:
+                st.info("A does not equal its transpose, so A is not symmetric.")
+        elif operation == "Triangular check":
+            if not matrix_a.is_square():
+                raise ValueError("Triangular checks need a square matrix.")
+            upper = matrix_a.is_upper_triangular()
+            lower = matrix_a.is_lower_triangular()
+            if upper and lower:
+                st.success("A is diagonal, so it is both upper and lower triangular.")
+            elif upper:
+                st.success("A is upper triangular. Every cell below the main diagonal is zero.")
+            elif lower:
+                st.success("A is lower triangular. Every cell above the main diagonal is zero.")
+            else:
+                st.info("A is neither upper triangular nor lower triangular.")
+            det = matrix_a.determinant()
+            diag = matrix_a.diagonal_product()
+            m1, m2 = st.columns(2)
+            m1.metric("Determinant", f"{det:.6g}")
+            m2.metric("Diagonal product", f"{diag:.6g}")
+            if upper or lower:
+                st.caption("For a triangular matrix, the determinant equals the product of the diagonal cells.")
         elif operation == "Trace":
             st.metric("Trace", f"{matrix_a.trace():.6g}")
             st.caption("The trace is the sum of the diagonal cells of a square matrix.")
         elif operation == "Determinant":
             st.metric("Determinant", f"{matrix_a.determinant():.6g}")
             st.caption("A zero determinant means the square matrix cannot be inverted.")
+        elif operation == "Determinant geometry":
+            geo = matrix_a.determinant_geometry()
+            m1, m2 = st.columns(2)
+            m1.metric("Determinant", f"{geo['determinant']:.6g}")
+            m2.metric(f"{geo['kind'].title()} scale", f"{geo['scale']:.6g}")
+            if geo["collapses"]:
+                st.caption("The scale is zero, so the columns collapse the area or volume and are linearly dependent.")
+            else:
+                st.caption(
+                    f"The absolute value of the determinant is the {geo['kind']} scaling factor of this matrix."
+                )
         elif operation == "Inverse":
             result = matrix_a.inverse()
             st.dataframe(matrix_frame(result.as_lists()), width="stretch")
             st.caption("Multiplying A by this inverse returns the identity matrix.")
+        elif operation == "Inverse by RREF":
+            packed = inverse_by_rref(a_rows)
+            st.markdown("**RREF of [A | I]**")
+            st.dataframe(matrix_frame(packed["augmented_rref"]), width="stretch")
+            st.markdown("**Inverse from the right-hand block**")
+            st.dataframe(matrix_frame(packed["inverse"]), width="stretch")
+            st.caption("Row reduction turns [A | I] into [I | A inverse] when A is invertible.")
+        elif operation == "Invertibility report":
+            report = invertibility_report(a_rows)
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Determinant", f"{report['determinant']:.6g}")
+            m2.metric("Rank", str(report["rank"]))
+            m3.metric("Size", str(matrix_a.num_rows))
+            st.markdown("**RREF of A**")
+            st.dataframe(matrix_frame(report["rref"]), width="stretch")
+            st.write("RREF equals identity: " + ("yes" if report["rref_is_identity"] else "no"))
+            st.write("Columns independent: " + ("yes" if report["independent"] else "no"))
+            if report["invertible"]:
+                st.success("A is invertible. Ax = b has a unique solution for every b.")
+            else:
+                st.warning("A is singular. The inverse does not exist, and Ax = 0 has a non-trivial solution.")
+                _show_null_basis(report["null_basis"])
+        elif operation == "REF / RREF of A":
+            packed = analyze_matrix(a_rows)
+            c1, c2 = st.columns(2)
+            with c1:
+                st.markdown("**REF of A**")
+                st.dataframe(matrix_frame(packed["ref"]), width="stretch")
+            with c2:
+                st.markdown("**RREF of A**")
+                st.dataframe(matrix_frame(packed["rref"]), width="stretch")
+            st.caption("REF makes a staircase of pivots. RREF finishes the job so each pivot column is a clean 1.")
+        elif operation == "Rank, pivots, and nullity":
+            packed = analyze_matrix(a_rows)
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Rank", str(packed["rank"]))
+            m2.metric("Nullity", str(packed["nullity"]))
+            m3.metric("Columns", str(matrix_a.num_cols))
+            st.write("Pivot columns: " + _column_labels(packed["pivot_columns"]))
+            st.write("Free variables: " + _column_labels(packed["free_columns"]))
+            st.caption("Rank is the number of pivots. Nullity is the number of free variables. Rank + nullity equals the number of columns.")
+        elif operation == "Null space":
+            packed = analyze_matrix(a_rows)
+            st.metric("Nullity", str(packed["nullity"]))
+            _show_null_basis(packed["null_basis"])
+            st.caption("The null space always contains the zero vector. Extra directions appear when there are free variables.")
+        elif operation == "Column independence":
+            packed = analyze_matrix(a_rows)
+            if packed["independent"]:
+                st.success("The columns are linearly independent. Ax = 0 has only the zero solution.")
+            else:
+                st.warning("The columns are linearly dependent. Ax = 0 has a non-zero solution.")
+                _show_null_basis(packed["null_basis"])
+        elif operation == "Solve with inverse":
+            if not matrix_a.is_square():
+                raise ValueError("Solving with the inverse needs a square matrix.")
+            b_vals = parse_vector_text(controls["vector_b"])
+            if len(b_vals) != matrix_a.num_rows:
+                raise ValueError("Vector b must have one value for each row of A.")
+            inverse = matrix_a.inverse()
+            solution = inverse.multiply(Matrix([[v] for v in b_vals]))
+            st.markdown("**A inverse**")
+            st.dataframe(matrix_frame(inverse.as_lists()), width="stretch")
+            st.markdown("**x = A inverse b**")
+            st.dataframe(pd.DataFrame({"x": [row[0] for row in solution.as_lists()]}), width="stretch")
+            st.caption("When A is square and invertible, this produces the unique solution of Ax = b.")
         else:
-            b_vals = [float(v) for v in controls["vector_b"].replace(",", " ").split()]
-            ref = make_ref(a_rows, b_vals)
-            rref = make_rref(a_rows, b_vals)
-            solution = find_particular_solution(rref)
+            packed = solve_system(a_rows, parse_vector_text(controls["vector_b"]))
             c1, c2 = st.columns(2)
             with c1:
                 st.markdown("**REF of [A | b]**")
-                st.dataframe(matrix_frame(ref), width="stretch")
+                st.dataframe(matrix_frame(packed["ref"]), width="stretch")
             with c2:
                 st.markdown("**RREF of [A | b]**")
-                st.dataframe(matrix_frame(rref), width="stretch")
-            if solution is None:
-                st.warning("The system is inconsistent, so there is no solution.")
+                st.dataframe(matrix_frame(packed["rref"]), width="stretch")
+            m1, m2 = st.columns(2)
+            m1.metric("Rank of A", str(packed["rank_a"]))
+            m2.metric("Rank of [A | b]", str(packed["rank_aug"]))
+            if packed["outcome"] == "none":
+                st.warning("Rank of A is smaller than rank of [A | b], so the system has no solution.")
+            elif packed["outcome"] == "unique":
+                st.success("The system has a unique solution.")
+                _show_general_solution(packed["particular"], packed["null_basis"])
+                if packed["inverse_solution"] is not None:
+                    st.markdown("**Same solution from A inverse b**")
+                    st.dataframe(pd.DataFrame({"x": packed["inverse_solution"]}), width="stretch")
             else:
-                st.markdown("**One solution with free variables set to 0**")
-                st.dataframe(pd.DataFrame({"x": solution}), width="stretch")
-                st.caption("REF makes a staircase of pivots. RREF finishes the job so each pivot column is a clean 1.")
+                st.info("The system is consistent and has infinitely many solutions.")
+                _show_general_solution(packed["particular"], packed["null_basis"])
+            st.caption("REF makes a staircase of pivots. RREF finishes the job so each pivot column is a clean 1.")
     except Exception as exc:  # noqa: BLE001
         st.error(str(exc))
 

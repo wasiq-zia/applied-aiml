@@ -1,5 +1,7 @@
 """Pure-Python matrix operations used by the workbench."""
 
+EPS = 1e-9
+
 
 class Matrix:
     def __init__(self, data):
@@ -160,6 +162,103 @@ class Matrix:
                     aug[r][j] = aug[r][j] - factor * aug[col][j]
 
         return Matrix([[aug[i][n + j] for j in range(n)] for i in range(n)])
+
+    def shape(self):
+        return self.num_rows, self.num_cols
+
+    def is_square(self):
+        return self.num_rows == self.num_cols
+
+    def is_row_matrix(self):
+        return self.num_rows == 1
+
+    def is_column_matrix(self):
+        return self.num_cols == 1
+
+    def _values_close(self, left, right, tol=EPS):
+        return abs(float(left) - float(right)) <= tol
+
+    def equals(self, other, tol=EPS):
+        if self.num_rows != other.num_rows or self.num_cols != other.num_cols:
+            return False
+        for i in range(self.num_rows):
+            for j in range(self.num_cols):
+                if not self._values_close(self.data[i][j], other.data[i][j], tol):
+                    return False
+        return True
+
+    def is_zero(self, tol=EPS):
+        for i in range(self.num_rows):
+            for j in range(self.num_cols):
+                if abs(float(self.data[i][j])) > tol:
+                    return False
+        return True
+
+    def is_identity(self, tol=EPS):
+        if not self.is_square():
+            return False
+        return self.equals(Matrix.identity(self.num_rows), tol)
+
+    def is_symmetric(self, tol=EPS):
+        if not self.is_square():
+            return False
+        return self.equals(self.transpose(), tol)
+
+    def is_upper_triangular(self, tol=EPS):
+        if not self.is_square():
+            return False
+        for i in range(self.num_rows):
+            for j in range(i):
+                if abs(float(self.data[i][j])) > tol:
+                    return False
+        return True
+
+    def is_lower_triangular(self, tol=EPS):
+        if not self.is_square():
+            return False
+        for i in range(self.num_rows):
+            for j in range(i + 1, self.num_cols):
+                if abs(float(self.data[i][j])) > tol:
+                    return False
+        return True
+
+    def negate(self):
+        return self.scalar_multiply(-1.0)
+
+    def diagonal_product(self):
+        if not self.is_square():
+            raise ValueError("Matrix must be square for this operation.")
+        product = 1.0
+        for i in range(self.num_rows):
+            product *= float(self.data[i][i])
+        return product
+
+    def type_labels(self):
+        labels = [f"{self.num_rows} x {self.num_cols}"]
+        labels.append("square" if self.is_square() else "rectangular")
+        if self.is_row_matrix():
+            labels.append("row matrix")
+        if self.is_column_matrix():
+            labels.append("column matrix")
+        if self.is_zero():
+            labels.append("zero matrix")
+        if self.is_identity():
+            labels.append("identity matrix")
+        return labels
+
+    def determinant_geometry(self):
+        if not self.is_square():
+            raise ValueError("Matrix must be square for this operation.")
+        if self.num_rows not in (2, 3):
+            raise ValueError("Area or volume scale is shown for 2 x 2 and 3 x 3 matrices.")
+        det = float(self.determinant())
+        kind = "area" if self.num_rows == 2 else "volume"
+        return {
+            "determinant": det,
+            "scale": abs(det),
+            "kind": kind,
+            "collapses": abs(det) <= EPS,
+        }
 
     def as_lists(self):
         return [list(row) for row in self.data]

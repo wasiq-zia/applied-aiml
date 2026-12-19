@@ -8,7 +8,7 @@ A self-contained Streamlit app for trying common prediction models and matrix to
 - Choose whether to prepare the data and whether to apply regularization
 - Run regression, classification, neural-net, or sequence models
 - Read scores, charts, and a short written analysis
-- Use the matrix workbench for arithmetic, inverse, determinant, REF, and RREF
+- Use the matrix workbench for arithmetic, type checks, rank, null space, inverse, REF, RREF, and Ax = b
 
 Each run fits the selected algorithm on the loaded data.
 
